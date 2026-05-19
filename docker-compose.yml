@@ -1,0 +1,12 @@
+services:
+  music-tranfert:
+    build: .
+    container_name: music-tranfert
+    stdin_open: true   # nécessaire pour l'authentification OAuth interactive
+    tty: true
+    env_file:
+      - config.env
+    volumes:
+      - ./csv:/data/csv          # vos fichiers CSV Deezer
+      - ./data:/data             # oauth.json + logs générés
+    restart: "no"               # s'arrête proprement après l'import

@@ -1,1 +1,7 @@
+# Secrets et données sensibles
 config.env
+data/
+csv/
+
+# Docker
+.dockerignore

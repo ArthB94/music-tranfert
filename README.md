@@ -1,71 +1,94 @@
-# Deezer → YouTube Music Importer 🎵
+# Spotify CSV → YouTube Music (Docker)
 
-Importe vos playlists Deezer (CSV) vers YouTube Music via Docker.
+Importe automatiquement une playlist depuis un CSV vers YouTube Music,
+sans API key Google, sans quota.
 
-## Prérequis
-
-- [Docker Desktop](https://www.docker.com/products/docker-desktop) installé et lancé
+---
 
 ## Structure du projet
 
 ```
-music-tranfert/
-├── csv/                    ← Placez vos fichiers CSV Deezer ici
-├── data/                   ← Généré automatiquement (oauth.json, logs)
+spotify-to-ytmusic/
 ├── Dockerfile
 ├── docker-compose.yml
-├── config.env              ← Vos identifiants Google Cloud
-├── import_playlists.py
-└── README.md
+├── requirements.txt
+├── app/
+│   └── main.py
+└── data/
+    ├── input/
+    │   ├── playlist.csv     ← ton fichier CSV ici
+    │   └── browser.json     ← généré à l'étape 1
+    └── output/
+        └── non_trouves.txt  ← généré après l'exécution
 ```
 
-## Configuration
+---
 
-### 1. Créer un projet Google Cloud
+## Étape 1 — Générer le browser.json
 
-1. Allez sur https://console.cloud.google.com
-2. Créez un projet (ex: `music-tranfert`)
-3. Activez l'API **YouTube Data API v3**
-4. Créez des identifiants → **ID client OAuth** → type **"Téléviseurs et appareils à saisie limitée"**
-5. Copiez le `Client ID` et le `Client Secret`
+Le `browser.json` permet au script de s'authentifier sur YouTube Music
+sans clé API.
 
-### 2. Remplir config.env
+1. Installe ytmusicapi localement (une seule fois) :
 
-```env
-CLIENT_ID=votre_client_id
-CLIENT_SECRET=votre_client_secret
+   ```bash
+   pip install ytmusicapi
+   ytmusicapi browser
+   ```
+2. Suis les instructions :
+
+   - Ouvre Chrome → music.youtube.com → connecte-toi
+   - F12 → Réseau → rafraîchis la page
+   - Clique sur une requête → Clic droit → **Copy request headers**
+   - Colle dans le terminal → Entrée deux fois
+3. Copie le `browser.json` généré dans `data/input/`
+
+---
+
+## Étape 2 — Prépare ton CSV
+
+Place ton fichier CSV dans `data/input/playlist.csv`.
+Format attendu :
+
+```csv
+Titre,Artiste
+Bohemian Rhapsody,Queen
+Blinding Lights,The Weeknd
 ```
 
-### 3. Exporter vos playlists Deezer en CSV
+Si tes colonnes ont des noms différents, modifie dans `docker-compose.yml` :
 
-Utilisez l'extension Chrome gratuite :
-https://github.com/matija2209/deezer-export-extension
-
-Placez les fichiers `.csv` dans le dossier `csv/`.
-Le nom du fichier deviendra le nom de la playlist.
-
-## Lancement
-
-### Première exécution (authentification)
-
-```powershell
-docker compose run --rm music-tranfert
+```yaml
+- COLUMN_TITLE=NomDeTaColonneTitre
+- COLUMN_ARTIST=NomDeTaColonneArtiste
 ```
 
-Suivez les instructions : une URL et un code s'affichent.
-Ouvrez l'URL dans votre navigateur, connectez-vous à Google et entrez le code.
-Le fichier `data/oauth.json` est créé automatiquement.
+---
 
-### Exécutions suivantes (import direct)
+## Étape 3 — Lance le script
 
-```powershell
-docker compose run --rm music-tranfert
+```bash
+docker compose up --build
 ```
 
-L'authentification est mémorisée, l'import démarre directement.
+---
+
+## Variables d'environnement disponibles
+
+| Variable          | Défaut                      | Description                         |
+| ----------------- | ---------------------------- | ----------------------------------- |
+| `CSV_FILE`      | `/data/input/playlist.csv` | Chemin du CSV                       |
+| `PLAYLIST_NAME` | `Ma Playlist Importée`    | Nom de la playlist YouTube Music    |
+| `BROWSER_JSON`  | `/data/input/browser.json` | Chemin du fichier d'auth            |
+| `COLUMN_TITLE`  | `Titre`                    | Nom de la colonne titre dans le CSV |
+| `COLUMN_ARTIST` | `Artiste`                  | Nom de la colonne artiste           |
+| `OUTPUT_DIR`    | `/data/output`             | Dossier de sortie                   |
+| `DELAY_SECONDS` | `0.5`                      | Délai entre requêtes (anti-ban)   |
+
+---
 
 ## Résultats
 
-- Les playlists sont créées sur votre YouTube Music
-- Les titres non trouvés sont listés dans `data/<playlist>_non_trouvés.txt`
-- SimpMusic synchronise automatiquement vos playlists YouTube Music
+- ✅ Playlist créée automatiquement sur ton compte YouTube Music
+- 📄 `data/output/non_trouves.txt` : titres non trouvés (~5-10%)
+- 🔗 Le lien direct vers ta playlist est affiché dans les logs

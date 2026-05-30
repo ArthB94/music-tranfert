@@ -1,12 +1,17 @@
 services:
-  music-tranfert:
+  spotify-to-ytmusic:
     build: .
-    container_name: music-tranfert
-    stdin_open: true   # nécessaire pour l'authentification OAuth interactive
-    tty: true
-    env_file:
-      - config.env
+    container_name: spotify-to-ytmusic
     volumes:
-      - ./csv:/data/csv          # vos fichiers CSV Deezer
-      - ./data:/data             # oauth.json + logs générés
-    restart: "no"               # s'arrête proprement après l'import
+      # Ton fichier CSV et browser.json vont ici
+      - ./data/input:/data/input
+      # Les résultats (non_trouves.txt, logs) seront ici
+      - ./data/output:/data/output
+    environment:
+      - CSV_FILE=/data/input/playlist.csv
+      - PLAYLIST_NAME=Ma Playlist Importée
+      - BROWSER_JSON=/data/input/browser.json
+      - COLUMN_TITLE=Track name
+      - COLUMN_ARTIST=Artist name
+      - OUTPUT_DIR=/data/output
+    restart: "no"

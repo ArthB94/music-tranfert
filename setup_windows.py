@@ -1,21 +1,10 @@
-"""
-setup_windows.py — Génère browser.json automatiquement via Playwright (Windows natif).
-
-Flow :
-  1. Ouvre Chrome en mode visible
-  2. Navigue vers music.youtube.com
-  3. Attend que tu te connectes à ton compte Google
-  4. Intercepte automatiquement les headers authentifiés
-  5. Génère browser.json dans data/input/
-  6. Ferme le navigateur
-"""
-
 import json
+import logging
 import sys
 import time
-import logging
 from pathlib import Path
-from playwright.sync_api import sync_playwright, Request
+
+from playwright.sync_api import Request, sync_playwright
 
 logging.basicConfig(
     level=logging.INFO,
@@ -131,10 +120,7 @@ def main() -> None:
         browser.close()
 
     # Nettoyage : supprime les clés parasites non standard
-    clean_headers = {
-        k: v for k, v in captured_headers.items()
-        if not k.startswith("/") and k != "music.youtube.com"
-    }
+    clean_headers = {k: v for k, v in captured_headers.items() if not k.startswith("/") and k != "music.youtube.com"}
 
     with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
         json.dump(clean_headers, f, indent=4, ensure_ascii=False)

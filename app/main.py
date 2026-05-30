@@ -1,14 +1,15 @@
 import csv
+import functools
 import json
+import logging
 import os
 import sys
 import time
-import logging
-from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from ytmusicapi import YTMusic
+from pathlib import Path
+
 import requests
-import functools
+from ytmusicapi import YTMusic
 
 # ── Logging ──────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -19,20 +20,20 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 # ── Config depuis variables d'environnement ───────────────────────────────────
-CSV_FILE      = os.getenv("CSV_FILE",      "/data/input/playlist.csv")
+CSV_FILE = os.getenv("CSV_FILE", "/data/input/playlist.csv")
 PLAYLIST_NAME = os.getenv("PLAYLIST_NAME", "Ma Playlist Importée")
-BROWSER_JSON  = os.getenv("BROWSER_JSON",  "/data/input/browser.json")
-COL_TITLE     = os.getenv("COLUMN_TITLE",  "Titre")
-COL_ARTIST    = os.getenv("COLUMN_ARTIST", "Artiste")
-OUTPUT_DIR    = os.getenv("OUTPUT_DIR",    "/data/output")
-WORKERS       = int(os.getenv("WORKERS",        "5"))
-DELAY         = float(os.getenv("DELAY_SECONDS", "0.2"))
-BATCH_SIZE    = int(os.getenv("BATCH_SIZE",      "50"))
-BATCH_DELAY   = float(os.getenv("BATCH_DELAY",   "2.0"))
-MAX_RETRIES   = int(os.getenv("MAX_RETRIES",     "3"))
+BROWSER_JSON = os.getenv("BROWSER_JSON", "/data/input/browser.json")
+COL_TITLE = os.getenv("COLUMN_TITLE", "Titre")
+COL_ARTIST = os.getenv("COLUMN_ARTIST", "Artiste")
+OUTPUT_DIR = os.getenv("OUTPUT_DIR", "/data/output")
+WORKERS = int(os.getenv("WORKERS", "5"))
+DELAY = float(os.getenv("DELAY_SECONDS", "0.2"))
+BATCH_SIZE = int(os.getenv("BATCH_SIZE", "50"))
+BATCH_DELAY = float(os.getenv("BATCH_DELAY", "2.0"))
+MAX_RETRIES = int(os.getenv("MAX_RETRIES", "3"))
 
 # Fichier cache des résultats de recherche
-CACHE_FILE    = os.getenv("CACHE_FILE", "/data/output/search_cache.json")
+CACHE_FILE = os.getenv("CACHE_FILE", "/data/output/search_cache.json")
 
 
 def load_csv(path: str) -> list[dict]:
@@ -42,14 +43,15 @@ def load_csv(path: str) -> list[dict]:
         for row in reader:
             if COL_TITLE not in row or COL_ARTIST not in row:
                 log.error(
-                    f"Colonnes attendues : '{COL_TITLE}' et '{COL_ARTIST}'. "
-                    f"Colonnes trouvees : {list(row.keys())}"
+                    f"Colonnes attendues : '{COL_TITLE}' et '{COL_ARTIST}'. " f"Colonnes trouvees : {list(row.keys())}"
                 )
                 sys.exit(1)
-            tracks.append({
-                "title":  row[COL_TITLE].strip(),
-                "artist": row[COL_ARTIST].strip(),
-            })
+            tracks.append(
+                {
+                    "title": row[COL_TITLE].strip(),
+                    "artist": row[COL_ARTIST].strip(),
+                }
+            )
     return tracks
 
 
@@ -97,7 +99,8 @@ def search_track(yt: YTMusic, index: int, total: int, title: str, artist: str) -
 
 def chunks(lst: list, n: int):
     for i in range(0, len(lst), n):
-        yield lst[i:i + n]
+        yield lst[i : i + n]
+
 
 def is_success(response) -> bool:
     if isinstance(response, str):
@@ -107,6 +110,7 @@ def is_success(response) -> bool:
         return "SUCCEEDED" in status
     return False
 
+
 def add_batch_with_retry(yt: YTMusic, playlist_id: str, batch: list[str], batch_num: int, total_batches: int) -> int:
     batch = list(dict.fromkeys(batch))  # enlève les doublons dans le batch
 
@@ -115,7 +119,9 @@ def add_batch_with_retry(yt: YTMusic, playlist_id: str, batch: list[str], batch_
             response = yt.add_playlist_items(playlist_id, batch)
 
             if is_success(response):
-                log.info(f"  Batch {batch_num}/{total_batches} : {len(batch)} titres ajoutes  Total ajoute : {batch_num * BATCH_SIZE}/{total_batches * BATCH_SIZE}")
+                log.info(
+                    f"  Batch {batch_num}/{total_batches} : {len(batch)} titres ajoutes  Total ajoute : {batch_num * BATCH_SIZE}/{total_batches * BATCH_SIZE}"
+                )
                 return len(batch)
 
             log.warning(f"  Batch {batch_num} tentative {attempt} : reponse non valide : {response!r}")

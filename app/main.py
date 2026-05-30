@@ -4,6 +4,8 @@ import sys
 import time
 import logging
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from threading import Lock
 from ytmusicapi import YTMusic
 
 # ── Logging ──────────────────────────────────────────────────────────────────
@@ -22,8 +24,12 @@ COL_TITLE     = os.getenv("COLUMN_TITLE",  "Titre")
 COL_ARTIST    = os.getenv("COLUMN_ARTIST", "Artiste")
 OUTPUT_DIR    = os.getenv("OUTPUT_DIR",    "/data/output")
 
-# Délai entre chaque requête (secondes) pour éviter le rate-limiting
-DELAY_BETWEEN_REQUESTS = float(os.getenv("DELAY_SECONDS", "0.5"))
+# Nombre de workers parallèles pour les recherches
+WORKERS       = int(os.getenv("WORKERS",        "5"))
+# Délai entre requêtes PAR worker (secondes)
+DELAY         = float(os.getenv("DELAY_SECONDS", "0.2"))
+# Taille des batches pour l'ajout en playlist
+BATCH_SIZE    = int(os.getenv("BATCH_SIZE",      "50"))
 
 
 def load_csv(path: str) -> list[dict]:
@@ -45,28 +51,31 @@ def load_csv(path: str) -> list[dict]:
     return tracks
 
 
-def search_track(yt: YTMusic, title: str, artist: str) -> str | None:
-    """Recherche un titre sur YouTube Music, retourne le videoId ou None."""
+def search_track(yt: YTMusic, index: int, total: int, title: str, artist: str) -> tuple[int, str | None, str]:
+    """Recherche un titre, retourne (index_original, videoId|None, label)."""
     query = f"{title} {artist}"
+    label = f"{title} — {artist}"
     try:
         results = yt.search(query, filter="songs", limit=1)
         if results:
-            return results[0]["videoId"]
+            video_id = results[0]["videoId"]
+            log.info(f"[{index}/{total}] ✅ {label}")
+            time.sleep(DELAY)
+            return index, video_id, label
     except Exception as e:
-        log.warning(f"Erreur lors de la recherche de '{query}' : {e}")
-    return None
+        log.warning(f"[{index}/{total}] ⚠️  Erreur pour '{label}' : {e}")
+    log.warning(f"[{index}/{total}] ❌ Non trouvé : {label}")
+    time.sleep(DELAY)
+    return index, None, label
 
 
-def save_not_found(not_found: list[str], output_dir: str) -> None:
-    """Sauvegarde les titres non trouvés dans un fichier texte."""
-    path = Path(output_dir) / "non_trouves.txt"
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(not_found))
-    log.info(f"Titres non trouvés exportés → {path}")
+def chunks(lst: list, n: int):
+    """Découpe une liste en morceaux de taille n."""
+    for i in range(0, len(lst), n):
+        yield lst[i:i + n]
 
 
 def main() -> None:
-    # Vérifications des fichiers requis
     for filepath, label in [(CSV_FILE, "CSV"), (BROWSER_JSON, "browser.json")]:
         if not Path(filepath).exists():
             log.error(f"Fichier {label} introuvable : {filepath}")
@@ -79,44 +88,63 @@ def main() -> None:
 
     log.info(f"Chargement du CSV : {CSV_FILE}")
     tracks = load_csv(CSV_FILE)
-    log.info(f"{len(tracks)} titres à importer")
+    total = len(tracks)
+    log.info(f"{total} titres à importer ({WORKERS} workers parallèles, batch size {BATCH_SIZE})")
 
     log.info(f"Création de la playlist '{PLAYLIST_NAME}'...")
     playlist_id = yt.create_playlist(PLAYLIST_NAME, "Importée depuis CSV via Docker")
     log.info(f"Playlist créée (id: {playlist_id})")
 
-    not_found = []
-    success   = 0
-
-    for i, track in enumerate(tracks, start=1):
-        title  = track["title"]
-        artist = track["artist"]
-
-        log.info(f"[{i}/{len(tracks)}] Recherche : {title} — {artist}")
-        video_id = search_track(yt, title, artist)
-
-        if video_id:
-            try:
-                yt.add_playlist_items(playlist_id, [video_id])
-                log.info(f"  ✅ Ajouté (videoId: {video_id})")
-                success += 1
-            except Exception as e:
-                log.warning(f"  ⚠️  Impossible d'ajouter '{title}' : {e}")
-                not_found.append(f"{title} - {artist}")
-        else:
-            log.warning(f"  ❌ Non trouvé")
-            not_found.append(f"{title} - {artist}")
-
-        time.sleep(DELAY_BETWEEN_REQUESTS)
-
-    # Résumé final
+    # ── Phase 1 : Recherches parallèles ──────────────────────────────────────
     log.info("─" * 50)
-    log.info(f"Terminé ! {success}/{len(tracks)} titres ajoutés avec succès.")
-    if not_found:
-        log.info(f"{len(not_found)} titres non trouvés.")
-        save_not_found(not_found, OUTPUT_DIR)
+    log.info(f"Phase 1/2 — Recherche des titres ({WORKERS} en parallèle)...")
+    start = time.time()
 
-    log.info(f"Playlist disponible sur : https://music.youtube.com/playlist?list={playlist_id}")
+    # Résultats indexés pour conserver l'ordre du CSV
+    results: dict[int, str | None] = {}
+    not_found_labels: list[str] = []
+
+    with ThreadPoolExecutor(max_workers=WORKERS) as executor:
+        futures = {
+            executor.submit(search_track, yt, i + 1, total, t["title"], t["artist"]): i
+            for i, t in enumerate(tracks)
+        }
+        for future in as_completed(futures):
+            idx, video_id, label = future.result()
+            results[idx - 1] = video_id
+            if video_id is None:
+                not_found_labels.append(label)
+
+    elapsed = time.time() - start
+    found_ids = [results[i] for i in range(total) if results.get(i)]
+    log.info(f"Recherche terminée en {elapsed:.1f}s — {len(found_ids)}/{total} titres trouvés")
+
+    # ── Phase 2 : Ajout en batch ──────────────────────────────────────────────
+    log.info("─" * 50)
+    log.info(f"Phase 2/2 — Ajout en playlist par batches de {BATCH_SIZE}...")
+
+    added = 0
+    for i, batch in enumerate(chunks(found_ids, BATCH_SIZE)):
+        try:
+            yt.add_playlist_items(playlist_id, batch)
+            added += len(batch)
+            log.info(f"  Batch {i + 1} : {added}/{len(found_ids)} titres ajoutés")
+            time.sleep(0.5)  # petit délai entre batches
+        except Exception as e:
+            log.warning(f"  ⚠️  Erreur batch {i + 1} : {e}")
+
+    # ── Résumé ────────────────────────────────────────────────────────────────
+    total_time = time.time() - start
+    log.info("─" * 50)
+    log.info(f"✅ Terminé en {total_time:.1f}s — {added}/{total} titres ajoutés avec succès.")
+
+    if not_found_labels:
+        log.info(f"❌ {len(not_found_labels)} titres non trouvés → non_trouves.txt")
+        path = Path(OUTPUT_DIR) / "non_trouves.txt"
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(not_found_labels))
+
+    log.info(f"🎵 Playlist : https://music.youtube.com/playlist?list={playlist_id}")
 
 
 if __name__ == "__main__":

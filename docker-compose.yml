@@ -14,4 +14,7 @@ services:
       - COLUMN_TITLE=Track name
       - COLUMN_ARTIST=Artist name
       - OUTPUT_DIR=/data/output
+      - WORKERS=5
+      - DELAY_SECONDS=0.1
+      - BATCH_SIZE=100
     restart: "no"

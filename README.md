@@ -1,7 +1,7 @@
 # Spotify CSV → YouTube Music (Docker)
 
 Importe automatiquement une playlist depuis un CSV vers YouTube Music,
-sans API key Google, sans quota.
+sans API key Google, sans quota, sans copier de headers manuellement.
 
 ---
 
@@ -9,46 +9,40 @@ sans API key Google, sans quota.
 
 ```
 spotify-to-ytmusic/
+├── setup.bat            ← double-clic pour générer browser.json
+├── setup_windows.py     ← script Playwright (lancé par setup.bat)
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt
 ├── app/
-│   └── main.py
+│   └── main.py          ← import CSV → YouTube Music
 └── data/
     ├── input/
     │   ├── playlist.csv     ← ton fichier CSV ici
-    │   └── browser.json     ← généré à l'étape 1
+    │   └── browser.json     ← généré automatiquement par setup.bat
     └── output/
-        └── non_trouves.txt  ← généré après l'exécution
+        └── non_trouves.txt  ← généré après l'import
 ```
 
 ---
 
-## Étape 1 — Générer le browser.json
+## Étape 1 — Génère browser.json (une seule fois)
 
-Le `browser.json` permet au script de s'authentifier sur YouTube Music
-sans clé API.
+Double-clique sur **setup.bat**
 
-1. Installe ytmusicapi localement (une seule fois) :
+→ Chrome s'ouvre automatiquement
+→ Connecte-toi à ton compte Google sur music.youtube.com
+→ `browser.json` est généré automatiquement dans `data/input/`
+→ La fenêtre se ferme toute seule
 
-   ```bash
-   pip install ytmusicapi
-   ytmusicapi browser
-   ```
-2. Suis les instructions :
-
-   - Ouvre Chrome → music.youtube.com → connecte-toi
-   - F12 → Réseau → rafraîchis la page
-   - Clique sur une requête → Clic droit → **Copy request headers**
-   - Colle dans le terminal → Entrée deux fois
-3. Copie le `browser.json` généré dans `data/input/`
+> Prérequis : Python installé et dans le PATH
+> → https://python.org (coche "Add to PATH" à l'installation)
 
 ---
 
-## Étape 2 — Prépare ton CSV
+## Étape 2 — Place ton CSV
 
-Place ton fichier CSV dans `data/input/playlist.csv`.
-Format attendu :
+Format attendu dans `data/input/playlist.csv` :
 
 ```csv
 Titre,Artiste
@@ -56,39 +50,31 @@ Bohemian Rhapsody,Queen
 Blinding Lights,The Weeknd
 ```
 
-Si tes colonnes ont des noms différents, modifie dans `docker-compose.yml` :
-
-```yaml
-- COLUMN_TITLE=NomDeTaColonneTitre
-- COLUMN_ARTIST=NomDeTaColonneArtiste
-```
-
 ---
 
-## Étape 3 — Lance le script
+## Étape 3 — Lance l'import
 
 ```bash
-docker compose up --build
+docker compose run --rm importer
 ```
 
 ---
 
-## Variables d'environnement disponibles
+## Variables d'environnement (docker-compose.yml)
 
-| Variable          | Défaut                      | Description                         |
-| ----------------- | ---------------------------- | ----------------------------------- |
-| `CSV_FILE`      | `/data/input/playlist.csv` | Chemin du CSV                       |
-| `PLAYLIST_NAME` | `Ma Playlist Importée`    | Nom de la playlist YouTube Music    |
-| `BROWSER_JSON`  | `/data/input/browser.json` | Chemin du fichier d'auth            |
-| `COLUMN_TITLE`  | `Titre`                    | Nom de la colonne titre dans le CSV |
-| `COLUMN_ARTIST` | `Artiste`                  | Nom de la colonne artiste           |
-| `OUTPUT_DIR`    | `/data/output`             | Dossier de sortie                   |
-| `DELAY_SECONDS` | `0.5`                      | Délai entre requêtes (anti-ban)   |
+| Variable        | Défaut               | Description                  |
+|-----------------|----------------------|------------------------------|
+| PLAYLIST_NAME   | Ma Playlist Importée | Nom de la playlist YT Music  |
+| COLUMN_TITLE    | Titre                | Nom de la colonne titre       |
+| COLUMN_ARTIST   | Artiste              | Nom de la colonne artiste     |
+| WORKERS         | 5                    | Recherches parallèles         |
+| DELAY_SECONDS   | 0.2                  | Délai entre requêtes          |
+| BATCH_SIZE      | 50                   | Titres ajoutés par appel API  |
 
 ---
 
 ## Résultats
 
-- ✅ Playlist créée automatiquement sur ton compte YouTube Music
+- ✅ Playlist créée sur ton compte YouTube Music
 - 📄 `data/output/non_trouves.txt` : titres non trouvés (~5-10%)
 - 🔗 Le lien direct vers ta playlist est affiché dans les logs

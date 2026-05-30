@@ -7,6 +7,8 @@ import logging
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from ytmusicapi import YTMusic
+import requests
+import functools
 
 # ── Logging ──────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -97,20 +99,33 @@ def chunks(lst: list, n: int):
     for i in range(0, len(lst), n):
         yield lst[i:i + n]
 
+def is_success(response) -> bool:
+    if isinstance(response, str):
+        return True
+    if isinstance(response, dict):
+        status = response.get("status", "")
+        return "SUCCEEDED" in status
+    return False
 
 def add_batch_with_retry(yt: YTMusic, playlist_id: str, batch: list[str], batch_num: int, total_batches: int) -> int:
+    batch = list(dict.fromkeys(batch))  # enlève les doublons dans le batch
+
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             response = yt.add_playlist_items(playlist_id, batch)
-            if response is not None:
+
+            if is_success(response):
                 log.info(f"  Batch {batch_num}/{total_batches} : {len(batch)} titres ajoutes  Total ajoute : {batch_num * BATCH_SIZE}/{total_batches * BATCH_SIZE}")
                 return len(batch)
-            log.warning(f"  Batch {batch_num} tentative {attempt} : reponse vide. Retry dans {BATCH_DELAY * attempt:.0f}s...")
+
+            log.warning(f"  Batch {batch_num} tentative {attempt} : reponse non valide : {response!r}")
+
         except Exception as e:
-            log.warning(f"  Batch {batch_num} tentative {attempt} : erreur : {e}. Retry dans {BATCH_DELAY * attempt:.0f}s...")
+            log.warning(f"  Batch {batch_num} tentative {attempt} : erreur : {e!r}")
+
         time.sleep(BATCH_DELAY * attempt)
 
-    log.error(f"  Batch {batch_num} : echec apres {MAX_RETRIES} tentatives.")
+    log.error(f"  Batch {batch_num} : échec après {MAX_RETRIES} tentatives.")
     return 0
 
 
@@ -123,7 +138,9 @@ def main() -> None:
     Path(OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
 
     log.info("Connexion a YouTube Music...")
-    yt = YTMusic(BROWSER_JSON)
+    s = requests.Session()
+    s.request = functools.partial(s.request, timeout=15)
+    yt = YTMusic(BROWSER_JSON, requests_session=s)
 
     log.info(f"Chargement du CSV : {CSV_FILE}")
     tracks = load_csv(CSV_FILE)
@@ -164,12 +181,9 @@ def main() -> None:
             }
             for future in as_completed(futures):
                 orig_idx, t = futures[future]
-                _, video_id, label = future.result()
+                _, video_id, _ = future.result()
                 results[orig_idx] = video_id
-
-                # Mise à jour du cache
-                key = cache_key(t["title"], t["artist"])
-                cache[key] = video_id
+                cache[cache_key(t["title"], t["artist"])] = video_id
 
         # Sauvegarde du cache après les recherches
         save_cache(CACHE_FILE, cache)
@@ -182,9 +196,11 @@ def main() -> None:
 
     elapsed = time.time() - start
     found_ids = [results[i] for i in range(total) if results.get(i)]
-    log.info(f"Recherche terminee en {elapsed:.1f}s - {len(found_ids)}/{total} titres trouves")
+    # déduplication globale pour éviter d’envoyer deux fois le même videoId
+    found_ids = list(dict.fromkeys(found_ids))
 
-    # ── Phase 2 : Ajout en batch ──────────────────────────────────────────────
+    log.info(f"Recherche terminée : {len(found_ids)}/{total} titres trouvés")
+
     log.info("-" * 50)
     batch_list = list(chunks(found_ids, BATCH_SIZE))
     log.info(f"Phase 2/2 - Ajout en playlist ({len(batch_list)} batches de {BATCH_SIZE})...")
@@ -212,10 +228,10 @@ def main() -> None:
         for video_id in failed_ids:
             try:
                 response = yt.add_playlist_items(playlist_id, [video_id])
-                if response is not None:
+                if is_success(response):
                     recovered += 1
             except Exception as e:
-                log.warning(f"  Echec definitif pour {video_id} : {e}")
+                log.warning(f"  Echec definitif pour {video_id} : {e!r}")
             time.sleep(1.0)
         added += recovered
         log.info(f"  {recovered}/{len(failed_ids)} titres recuperes")
@@ -223,7 +239,7 @@ def main() -> None:
     # ── Résumé ────────────────────────────────────────────────────────────────
     total_time = time.time() - start
     log.info("-" * 50)
-    log.info(f"Termine en {total_time:.1f}s - {added}/{total} titres ajoutes.")
+    log.info(f"Termine en {total_time:.1f}s - {added}/{len(found_ids)} titres ajoutes.")
 
     if not_found_labels:
         log.info(f"{len(not_found_labels)} titres non trouves -> non_trouves.txt")

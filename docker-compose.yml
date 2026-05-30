@@ -9,12 +9,14 @@ services:
       - ./data/output:/data/output
     environment:
       - CSV_FILE=/data/input/playlist.csv
-      - PLAYLIST_NAME=Ma Playlist Importée
+      - PLAYLIST_NAME=Ma Playlist Importée 4
       - BROWSER_JSON=/data/input/browser.json
       - COLUMN_TITLE=Track name
       - COLUMN_ARTIST=Artist name
       - OUTPUT_DIR=/data/output
       - WORKERS=5
       - DELAY_SECONDS=0.1
-      - BATCH_SIZE=100
+      - BATCH_SIZE=1
+      - BATCH_DELAY=1   # délai entre batches en secondes (défaut: 2s)
+      - MAX_RETRIES=3     # tentatives max par batch (défaut: 3)
     restart: "no"

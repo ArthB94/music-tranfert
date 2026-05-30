@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul
 echo.
-echo ══════════════════════════════════════════════
+echo  ════════════════════════════════════════════
 echo ║  Setup — Génération du browser.json        ║
-echo ══════════════════════════════════════════════
+echo  ════════════════════════════════════════════
 echo.
 
 :: Vérifie que Python est installé
@@ -17,7 +17,7 @@ if errorlevel 1 (
 
 :: Installe les dépendances si nécessaire
 echo [1/3] Installation des dépendances Python...
-pip install playwright --quiet
+pip install playwright
 if errorlevel 1 (
     echo  Erreur lors de l'installation de playwright.
     pause

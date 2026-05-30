@@ -13,10 +13,8 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-# Chemin de sortie relatif au script
 OUTPUT_PATH = Path(__file__).parent / "data" / "input" / "browser.json"
 
-# Headers nécessaires à ytmusicapi
 REQUIRED_HEADERS = {
     "accept",
     "accept-encoding",
@@ -31,26 +29,130 @@ REQUIRED_HEADERS = {
     "x-youtube-client-version",
 }
 
+TRIGGER_URLS = [
+    "https://music.youtube.com",
+    "https://music.youtube.com/library/songs",
+    "https://music.youtube.com/explore",
+]
+
 captured_headers: dict = {}
 
 
 def on_request(request: Request) -> None:
-    """Intercepte les requêtes vers l'API interne YouTube Music."""
     global captured_headers
 
     if "youtubei/v1" not in request.url:
         return
 
     headers = request.all_headers()
-
     if "authorization" not in headers or "cookie" not in headers:
         return
 
     filtered = {k: v for k, v in headers.items() if k in REQUIRED_HEADERS}
-
     if len(filtered) >= 5 and filtered != captured_headers:
         captured_headers = filtered
+        captured_headers["accept-encoding"] = "gzip, deflate"
         log.info("✅ Headers authentifiés capturés !")
+
+
+def is_logged_in(page) -> bool:
+    """Détecte la connexion via les cookies présents."""
+    try:
+        cookies = page.context.cookies()
+        cookie_names = {c["name"] for c in cookies}
+
+        # Log tous les cookies Google/YouTube au premier appel
+        google_cookies = {
+            c["name"] for c in cookies if "google" in c.get("domain", "") or "youtube" in c.get("domain", "")
+        }
+        if google_cookies:
+            log.debug(f"Cookies Google/YT détectés : {sorted(google_cookies)}")
+
+        # Indices de connexion Google (l'un ou l'autre suffit)
+        login_signals = {
+            "SAPISID",
+            "__Secure-3PAPISID",
+            "HSID",
+            "SSID",
+            "SID",
+            "__Secure-1PSID",
+            "__Secure-3PSID",
+        }
+        found = cookie_names & login_signals
+        if found:
+            return True
+
+        return False
+    except Exception:
+        return False
+
+
+def wait_for_user_login(page) -> bool:
+    timeout = 300
+    start = time.time()
+    last_cookie_log = 0
+
+    log.info("=" * 55)
+    log.info("👉 Connecte-toi à ton compte Google dans la fenêtre.")
+    log.info("   Le script attend ta connexion avant de continuer.")
+    log.info("=" * 55)
+
+    while True:
+        if time.time() - start > timeout:
+            log.error("Timeout : pas de connexion détectée après 5 minutes.")
+            # Dump les cookies présents pour debug
+            try:
+                cookies = page.context.cookies()
+                names = sorted({c["name"] for c in cookies})
+                log.error(f"Cookies présents au timeout : {names}")
+            except Exception:
+                pass
+            return False
+
+        # Log les cookies toutes les 15s pour aider au debug
+        if time.time() - last_cookie_log >= 15:
+            try:
+                cookies = page.context.cookies()
+                names = sorted({c["name"] for c in cookies})
+                log.info(f"Cookies actuels ({len(names)}) : {names}")
+                last_cookie_log = time.time()
+            except Exception:
+                pass
+
+        if is_logged_in(page):
+            log.info("✅ Connexion détectée !")
+            return True
+
+        time.sleep(1)
+
+
+def trigger_api_calls(page) -> bool:
+    log.info("-" * 55)
+    log.info("🔄 Navigation automatique pour capturer les headers...")
+    log.info("-" * 55)
+
+    timeout = 60
+    start = time.time()
+    trigger_index = 0
+
+    while not captured_headers:
+        if time.time() - start > timeout:
+            log.error("Timeout : headers non capturés après 60s.")
+            return False
+
+        url = TRIGGER_URLS[trigger_index % len(TRIGGER_URLS)]
+        trigger_index += 1
+        log.info(f"Navigation → {url}")
+
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=12_000)
+            time.sleep(2)
+            page.evaluate("window.scrollBy(0, 400)")
+            time.sleep(3)
+        except Exception as e:
+            log.warning(f"Navigation échouée : {e}")
+
+    return True
 
 
 def main() -> None:
@@ -61,7 +163,6 @@ def main() -> None:
     log.info("=" * 55)
 
     with sync_playwright() as p:
-        log.info("Lancement de Chrome...")
         browser = p.chromium.launch(
             headless=False,
             args=[
@@ -77,7 +178,7 @@ def main() -> None:
                 "AppleWebKit/537.36 (KHTML, like Gecko) "
                 "Chrome/124.0.0.0 Safari/537.36"
             ),
-            viewport=None,  # Utilise la taille maximisée
+            viewport=None,
             locale="fr-FR",
         )
 
@@ -87,48 +188,29 @@ def main() -> None:
         log.info("Ouverture de YouTube Music...")
         page.goto("https://music.youtube.com", wait_until="domcontentloaded")
 
-        log.info("-" * 55)
-        log.info("👉 Connecte-toi à ton compte Google dans la fenêtre Chrome.")
-        log.info("   Le script détectera automatiquement ta connexion.")
-        log.info("   Ne ferme pas la fenêtre !")
-        log.info("-" * 55)
+        if not wait_for_user_login(page):
+            browser.close()
+            sys.exit(1)
 
-        # Attente jusqu'à capture des headers (max 3 minutes)
-        timeout = 180
-        start = time.time()
-        last_reload = start
+        if not trigger_api_calls(page):
+            browser.close()
+            sys.exit(1)
 
-        while not captured_headers:
-            elapsed = time.time() - start
-
-            if elapsed > timeout:
-                log.error("Timeout : aucun header capturé après 3 minutes.")
-                browser.close()
-                sys.exit(1)
-
-            # Recharge la page toutes les 15s pour déclencher des requêtes API
-            if time.time() - last_reload >= 15:
-                try:
-                    page.reload(wait_until="domcontentloaded", timeout=8000)
-                    last_reload = time.time()
-                except Exception:
-                    pass
-
-            time.sleep(0.5)
-
-        log.info("Fermeture du navigateur...")
         browser.close()
 
-    # Nettoyage : supprime les clés parasites non standard
     clean_headers = {k: v for k, v in captured_headers.items() if not k.startswith("/") and k != "music.youtube.com"}
+
+    missing = {"authorization", "cookie", "x-goog-visitor-id"} - clean_headers.keys()
+    if missing:
+        log.warning(f"⚠️  Headers incomplets, manquants : {missing}")
 
     with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
         json.dump(clean_headers, f, indent=4, ensure_ascii=False)
 
     log.info("=" * 55)
     log.info(f"✅ browser.json généré → {OUTPUT_PATH}")
-    log.info("   Lance maintenant l'import :")
-    log.info("   docker compose run --rm importer")
+    log.info(f"   Headers : {list(clean_headers.keys())}")
+    log.info("   Lance maintenant : docker compose run --rm importer")
     log.info("=" * 55)
 
 

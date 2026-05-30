@@ -32,8 +32,54 @@ BATCH_SIZE = int(os.getenv("BATCH_SIZE", "50"))
 BATCH_DELAY = float(os.getenv("BATCH_DELAY", "2.0"))
 MAX_RETRIES = int(os.getenv("MAX_RETRIES", "3"))
 
-# Fichier cache des résultats de recherche
 CACHE_FILE = os.getenv("CACHE_FILE", "/data/output/search_cache.json")
+
+
+# ── Vérification du browser.json au démarrage ────────────────────────────────
+
+
+def check_auth(browser_json_path: str) -> None:
+    """
+    Vérifie que le browser.json contient un token valide en faisant
+    une requête légère à l'API YTMusic avant de commencer l'import.
+    Arrête le script avec un message clair si le token est expiré.
+    """
+    try:
+        with open(browser_json_path, encoding="utf-8") as f:
+            headers = json.load(f)
+    except Exception as e:
+        log.error(f"Impossible de lire {browser_json_path} : {e}")
+        sys.exit(1)
+
+    auth = headers.get("authorization", "")
+    cookie = headers.get("cookie", "")
+
+    if not auth or not cookie:
+        log.error("browser.json invalide : 'authorization' ou 'cookie' manquant.")
+        log.error("Régénère le fichier avec setup_windows.bat")
+        sys.exit(1)
+
+    # Teste l'auth avec une requête légère (récupère les playlists)
+    log.info("Vérification du token d'authentification...")
+    try:
+        s = requests.Session()
+        s.request = functools.partial(s.request, timeout=10)
+        yt_test = YTMusic(browser_json_path, requests_session=s)
+        yt_test.get_library_playlists(limit=1)
+        log.info("✅ Token valide.")
+    except Exception as e:
+        err = str(e)
+        log.error(f"Erreur brute : {type(e).__name__}: {err}")
+        if "401" in err or "Expecting value" in err or "JSONDecodeError" in err:
+            log.error("=" * 55)
+            log.error("❌ TOKEN EXPIRÉ — Le browser.json n'est plus valide.")
+            log.error("   Le token SAPISIDHASH expire après ~1 heure.")
+            log.error("   → Relance setup_windows.bat pour en générer un nouveau,")
+            log.error("     puis relance immédiatement l'import.")
+            log.error("=" * 55)
+        else:
+            log.error(f"Erreur d'authentification inattendue : {type(e).__name__}: {e}")
+        sys.exit(1)
 
 
 def load_csv(path: str) -> list[dict]:
@@ -60,7 +106,6 @@ def cache_key(title: str, artist: str) -> str:
 
 
 def load_cache(path: str) -> dict:
-    """Charge le cache existant depuis le disque."""
     p = Path(path)
     if p.exists():
         try:
@@ -74,7 +119,6 @@ def load_cache(path: str) -> dict:
 
 
 def save_cache(path: str, cache: dict) -> None:
-    """Sauvegarde le cache sur le disque."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(cache, f, ensure_ascii=False, indent=2)
@@ -112,21 +156,28 @@ def is_success(response) -> bool:
 
 
 def add_batch_with_retry(yt: YTMusic, playlist_id: str, batch: list[str], batch_num: int, total_batches: int) -> int:
-    batch = list(dict.fromkeys(batch))  # enlève les doublons dans le batch
+    batch = list(dict.fromkeys(batch))
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             response = yt.add_playlist_items(playlist_id, batch)
 
             if is_success(response):
-                log.info(
-                    f"  Batch {batch_num}/{total_batches} : {len(batch)} titres ajoutes  Total ajoute : {batch_num * BATCH_SIZE}/{total_batches * BATCH_SIZE}"
-                )
+                log.info(f"  Batch {batch_num}/{total_batches} : {len(batch)} titres ajoutes")
                 return len(batch)
 
             log.warning(f"  Batch {batch_num} tentative {attempt} : reponse non valide : {response!r}")
 
         except Exception as e:
+            err = str(e)
+            if "401" in err or "Expecting value" in err:
+                log.error("=" * 55)
+                log.error("❌ TOKEN EXPIRÉ en cours d'import.")
+                log.error("   Relance setup_windows.bat puis relance l'import.")
+                log.error("   Les titres déjà trouvés sont en cache — la recherche")
+                log.error("   ne sera pas refaite.")
+                log.error("=" * 55)
+                sys.exit(1)
             log.warning(f"  Batch {batch_num} tentative {attempt} : erreur : {e!r}")
 
         time.sleep(BATCH_DELAY * attempt)
@@ -143,6 +194,9 @@ def main() -> None:
 
     Path(OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
 
+    # Vérifie le token avant de commencer
+    check_auth(BROWSER_JSON)
+
     log.info("Connexion a YouTube Music...")
     s = requests.Session()
     s.request = functools.partial(s.request, timeout=15)
@@ -157,7 +211,6 @@ def main() -> None:
     log.info("-" * 50)
     cache = load_cache(CACHE_FILE)
 
-    # Sépare les titres déjà en cache de ceux à rechercher
     to_search = []
     for i, t in enumerate(tracks):
         key = cache_key(t["title"], t["artist"])
@@ -171,13 +224,11 @@ def main() -> None:
     results: dict[int, str | None] = {}
     not_found_labels: list[str] = []
 
-    # Résultats depuis le cache
     for i, t in enumerate(tracks):
         key = cache_key(t["title"], t["artist"])
         if key in cache:
-            results[i] = cache[key]  # peut être None si non trouvé précédemment
+            results[i] = cache[key]
 
-    # Nouvelles recherches
     if to_search:
         log.info(f"  Lancement de {len(to_search)} recherches ({WORKERS} workers)...")
         with ThreadPoolExecutor(max_workers=WORKERS) as executor:
@@ -191,18 +242,15 @@ def main() -> None:
                 results[orig_idx] = video_id
                 cache[cache_key(t["title"], t["artist"])] = video_id
 
-        # Sauvegarde du cache après les recherches
         save_cache(CACHE_FILE, cache)
         log.info(f"  Cache mis a jour -> {CACHE_FILE}")
 
-    # Collecte des non trouvés
     for i, t in enumerate(tracks):
         if results.get(i) is None:
             not_found_labels.append(f"{t['title']} - {t['artist']}")
 
     elapsed = time.time() - start
     found_ids = [results[i] for i in range(total) if results.get(i)]
-    # déduplication globale pour éviter d’envoyer deux fois le même videoId
     found_ids = list(dict.fromkeys(found_ids))
 
     log.info(f"Recherche terminée : {len(found_ids)}/{total} titres trouvés")
@@ -212,7 +260,19 @@ def main() -> None:
     log.info(f"Phase 2/2 - Ajout en playlist ({len(batch_list)} batches de {BATCH_SIZE})...")
 
     log.info(f"Creation de la playlist '{PLAYLIST_NAME}'...")
-    playlist_id = yt.create_playlist(PLAYLIST_NAME, "Importee depuis CSV via Docker")
+    try:
+        playlist_id = yt.create_playlist(PLAYLIST_NAME, "Importee depuis CSV via Docker")
+    except Exception as e:
+        err = str(e)
+        if "401" in err or "Expecting value" in err:
+            log.error("=" * 55)
+            log.error("❌ TOKEN EXPIRÉ — Impossible de créer la playlist.")
+            log.error("   Relance setup_windows.bat puis relance l'import.")
+            log.error("=" * 55)
+        else:
+            log.error(f"Erreur lors de la création de la playlist : {e}")
+        sys.exit(1)
+
     log.info(f"Playlist creee (id: {playlist_id})")
 
     added = 0
@@ -226,7 +286,6 @@ def main() -> None:
             failed_ids.extend(batch)
         time.sleep(BATCH_DELAY)
 
-    # Retry individuel pour les batches échoués
     if failed_ids:
         log.info("-" * 50)
         log.info(f"Retry individuel pour {len(failed_ids)} titres en echec...")
@@ -242,7 +301,6 @@ def main() -> None:
         added += recovered
         log.info(f"  {recovered}/{len(failed_ids)} titres recuperes")
 
-    # ── Résumé ────────────────────────────────────────────────────────────────
     total_time = time.time() - start
     log.info("-" * 50)
     log.info(f"Termine en {total_time:.1f}s - {added}/{len(found_ids)} titres ajoutes.")

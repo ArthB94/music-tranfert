@@ -44,7 +44,11 @@ def on_request(request: Request) -> None:
     if "youtubei/v1" not in request.url:
         return
 
-    headers = request.all_headers()
+    try:
+        headers = request.all_headers()
+    except Exception:
+        return  # page/context fermé, on ignore proprement
+
     if "authorization" not in headers or "cookie" not in headers:
         return
 
@@ -128,29 +132,31 @@ def wait_for_user_login(page) -> bool:
 
 def trigger_api_calls(page) -> bool:
     log.info("-" * 55)
-    log.info("🔄 Navigation automatique pour capturer les headers...")
+    log.info("🔄 Navigation pour capturer les headers...")
     log.info("-" * 55)
 
     timeout = 60
     start = time.time()
-    trigger_index = 0
 
+    # Une seule navigation suffit — les headers arrivent passivement
+    try:
+        page.goto("https://music.youtube.com/library/songs", wait_until="domcontentloaded", timeout=15_000)
+    except Exception as e:
+        log.warning(f"Navigation échouée : {e}")
+
+    # Attente passive des headers
     while not captured_headers:
         if time.time() - start > timeout:
             log.error("Timeout : headers non capturés après 60s.")
             return False
 
-        url = TRIGGER_URLS[trigger_index % len(TRIGGER_URLS)]
-        trigger_index += 1
-        log.info(f"Navigation → {url}")
-
         try:
-            page.goto(url, wait_until="domcontentloaded", timeout=12_000)
-            time.sleep(2)
-            page.evaluate("window.scrollBy(0, 400)")
-            time.sleep(3)
-        except Exception as e:
-            log.warning(f"Navigation échouée : {e}")
+            page.evaluate("window.scrollBy(0, 300)")
+        except Exception:
+            log.warning("Page fermée par l'utilisateur.")
+            return False
+
+        time.sleep(2)
 
     return True
 
@@ -193,10 +199,16 @@ def main() -> None:
             sys.exit(1)
 
         if not trigger_api_calls(page):
-            browser.close()
+            try:
+                browser.close()
+            except Exception:
+                pass
             sys.exit(1)
 
-        browser.close()
+        try:
+            browser.close()
+        except Exception:
+            pass
 
     clean_headers = {k: v for k, v in captured_headers.items() if not k.startswith("/") and k != "music.youtube.com"}
 

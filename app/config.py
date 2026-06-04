@@ -1,17 +1,22 @@
 import os
 
 # Fichiers
-CSV_FILE    = os.getenv("CSV_FILE",     "/data/input/playlist.csv")
+CSV_FILE    = os.getenv("CSV_FILE",     "/data/input/library.csv")
 BROWSER_JSON = os.getenv("BROWSER_JSON", "/data/input/browser.json")
 OUTPUT_DIR  = os.getenv("OUTPUT_DIR",   "/data/output")
 CACHE_FILE  = os.getenv("CACHE_FILE",   "/data/output/search_cache.json")
 
 # Noms de colonnes CSV
-COL_TITLE  = os.getenv("COLUMN_TITLE",  "Titre")
-COL_ARTIST = os.getenv("COLUMN_ARTIST", "Artiste")
+COL_TITLE         = os.getenv("COLUMN_TITLE",         "Track name")
+COL_ARTIST        = os.getenv("COLUMN_ARTIST",        "Artist name")
+COL_ALBUM         = os.getenv("COLUMN_ALBUM",         "Album")
+COL_PLAYLIST_NAME = os.getenv("COLUMN_PLAYLIST_NAME", "Playlist name")
+COL_TYPE          = os.getenv("COLUMN_TYPE",          "Type")
 
-# Playlist
-PLAYLIST_NAME = os.getenv("PLAYLIST_NAME", "Ma Playlist Importée")
+# Valeurs possibles de la colonne Type
+TYPE_PLAYLIST = "Playlist"
+TYPE_FAVORITE = "Favorite"
+TYPE_ARTIST   = "Artist"
 
 # Performances & retry
 WORKERS     = int(os.getenv("WORKERS",        "5"))

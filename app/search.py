@@ -10,7 +10,9 @@ from config import CACHE_FILE, DELAY, WORKERS
 log = logging.getLogger(__name__)
 
 
-def _search_one(yt: YTMusic, index: int, total: int, title: str, artist: str) -> tuple[int, str | None, str]:
+# ── Recherche de titres ───────────────────────────────────────────────────────
+
+def _search_track(yt: YTMusic, index: int, total: int, title: str, artist: str) -> tuple[int, str | None, str]:
     query = f"{title} {artist}"
     label = f"{title} - {artist}"
     try:
@@ -31,40 +33,93 @@ def resolve_tracks(yt: YTMusic, tracks: list[dict]) -> dict[int, str | None]:
     """
     Résout chaque piste en un videoId YTMusic.
     Utilise le cache pour éviter les recherches déjà effectuées.
-
     Retourne un dict {index: videoId | None}.
     """
     total = len(tracks)
     cache = cache_module.load(CACHE_FILE)
 
-    # Sépare les pistes déjà en cache de celles à rechercher
     results: dict[int, str | None] = {}
     to_search: list[tuple[int, dict]] = []
 
     for i, track in enumerate(tracks):
-        key = cache_module.make_key(track["title"], track["artist"])
+        key = cache_module.make_key("track", track["title"], track["artist"])
         if key in cache:
             results[i] = cache[key]
         else:
             to_search.append((i, track))
 
     cached_count = total - len(to_search)
-    log.info(f"Phase 1/2 - Recherche : {cached_count} en cache, {len(to_search)} à rechercher...")
+    log.info(f"  Titres : {cached_count} en cache, {len(to_search)} à rechercher...")
 
     if to_search:
-        log.info(f"  Lancement de {len(to_search)} recherches ({WORKERS} workers)...")
         with ThreadPoolExecutor(max_workers=WORKERS) as executor:
             futures = {
-                executor.submit(_search_one, yt, idx + 1, total, t["title"], t["artist"]): (idx, t)
+                executor.submit(_search_track, yt, idx + 1, total, t["title"], t["artist"]): (idx, t)
                 for idx, t in to_search
             }
             for future in as_completed(futures):
                 orig_idx, track = futures[future]
                 _, video_id, _ = future.result()
                 results[orig_idx] = video_id
-                cache[cache_module.make_key(track["title"], track["artist"])] = video_id
+                cache[cache_module.make_key("track", track["title"], track["artist"])] = video_id
 
         cache_module.save(CACHE_FILE, cache)
         log.info(f"  Cache mis à jour -> {CACHE_FILE}")
+
+    return results
+
+
+# ── Recherche d'artistes ──────────────────────────────────────────────────────
+
+def _search_artist(yt: YTMusic, index: int, total: int, artist: str) -> tuple[int, str | None]:
+    try:
+        results = yt.search(artist, filter="artists", limit=1)
+        if results:
+            channel_id = results[0].get("browseId")
+            if channel_id:
+                log.info(f"[{index}/{total}] Artiste trouvé : {artist}")
+                time.sleep(DELAY)
+                return index, channel_id
+    except Exception as e:
+        log.warning(f"[{index}/{total}] Erreur artiste '{artist}' : {e}")
+    log.warning(f"[{index}/{total}] Artiste non trouvé : {artist}")
+    time.sleep(DELAY)
+    return index, None
+
+
+def resolve_artists(yt: YTMusic, artists: list[dict]) -> dict[int, str | None]:
+    """
+    Résout chaque entrée artiste en un browseId YTMusic.
+    Retourne un dict {index: browseId | None}.
+    """
+    total = len(artists)
+    cache = cache_module.load(CACHE_FILE)
+
+    results: dict[int, str | None] = {}
+    to_search: list[tuple[int, dict]] = []
+
+    for i, entry in enumerate(artists):
+        key = cache_module.make_key("artist", entry["artist"])
+        if key in cache:
+            results[i] = cache[key]
+        else:
+            to_search.append((i, entry))
+
+    cached_count = total - len(to_search)
+    log.info(f"  Artistes : {cached_count} en cache, {len(to_search)} à rechercher...")
+
+    if to_search:
+        with ThreadPoolExecutor(max_workers=WORKERS) as executor:
+            futures = {
+                executor.submit(_search_artist, yt, idx + 1, total, e["artist"]): (idx, e)
+                for idx, e in to_search
+            }
+            for future in as_completed(futures):
+                orig_idx, entry = futures[future]
+                _, channel_id = future.result()
+                results[orig_idx] = channel_id
+                cache[cache_module.make_key("artist", entry["artist"])] = channel_id
+
+        cache_module.save(CACHE_FILE, cache)
 
     return results

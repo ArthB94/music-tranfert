@@ -5,8 +5,15 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 
-def make_key(title: str, artist: str) -> str:
-    return f"{title.lower()}|||{artist.lower()}"
+def make_key(kind: str, *parts: str) -> str:
+    """
+    Génère une clé de cache préfixée par le type de ressource.
+    Exemples :
+      make_key("track", "Bohemian Rhapsody", "Queen")
+      make_key("artist", "Queen")
+    """
+    normalized = "|".join(p.lower() for p in parts)
+    return f"{kind}:{normalized}"
 
 
 def load(path: str) -> dict:

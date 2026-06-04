@@ -8,15 +8,26 @@ services:
       # Les résultats (non_trouves.txt, logs) seront ici
       - ./data/output:/data/output
     environment:
-      - CSV_FILE=/data/input/playlist.csv
-      - PLAYLIST_NAME=Ma Playlist Importée 5
-      - BROWSER_JSON=/data/input/browser.json
-      - COLUMN_TITLE=Track name
-      - COLUMN_ARTIST=Artist name
-      - OUTPUT_DIR=/data/output
-      - WORKERS=5
-      - DELAY_SECONDS=0.1
-      - BATCH_SIZE=100
-      - BATCH_DELAY=1   # délai entre batches en secondes (défaut: 2s)
-      - MAX_RETRIES=3     # tentatives max par batch (défaut: 3)
+    # Fichiers
+    - CSV_FILE=/data/input/library.csv
+
+    # Noms de colonnes CSV
+    - COLUMN_TITLE=Track name
+    - COLUMN_ARTIST=Artist name
+    - COLUMN_ALBUM=Album
+    - COLUMN_PLAYLIST_NAME=Playlist name
+    - COLUMN_TYPE=Type
+
+    # Valeurs possibles de la colonne Type
+    - TYPE_PLAYLIST="Playlist"
+    - TYPE_FAVORITE="Favorite"
+    - TYPE_ARTIST="Artist"
+
+    # Performances & retry
+    - WORKERS=5
+    - DELAY_SECONDS=0.2
+    - BATCH_SIZE=50
+    - BATCH_DELAY=2.0
+    - MAX_RETRIES=3
+    
     restart: "no"

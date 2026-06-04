@@ -8,15 +8,18 @@ import requests
 from ytmusicapi import YTMusic
 
 import auth
-import cache as cache_module
 import csv_loader
+import favorites
 import playlist
 import search
+
 from config import (
     BROWSER_JSON,
     CSV_FILE,
     OUTPUT_DIR,
-    PLAYLIST_NAME,
+    TYPE_ARTIST,
+    TYPE_FAVORITE,
+    TYPE_PLAYLIST,
 )
 
 logging.basicConfig(
@@ -24,11 +27,15 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[logging.StreamHandler(sys.stdout)],
 )
+
 log = logging.getLogger(__name__)
 
 
 def _check_required_files() -> None:
-    for filepath, label in [(CSV_FILE, "CSV"), (BROWSER_JSON, "browser.json")]:
+    for filepath, label in [
+        (CSV_FILE, "CSV"),
+        (BROWSER_JSON, "browser.json"),
+    ]:
         if not Path(filepath).exists():
             log.error(f"Fichier {label} introuvable : {filepath}")
             sys.exit(1)
@@ -40,23 +47,21 @@ def _build_yt_client() -> YTMusic:
     return YTMusic(BROWSER_JSON, requests_session=session)
 
 
-def _collect_not_found(tracks: list[dict], results: dict[int, str | None]) -> list[str]:
-    return [
-        f"{t['title']} - {t['artist']}"
-        for i, t in enumerate(tracks)
-        if results.get(i) is None
-    ]
+def _write_not_found(items: list[str]) -> None:
+    if not items:
+        return
 
-
-def _write_not_found(labels: list[str]) -> None:
     path = Path(OUTPUT_DIR) / "non_trouves.txt"
+
     with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(labels))
-    log.info(f"{len(labels)} titres non trouvés -> {path}")
+        f.write("\n".join(items))
+
+    log.info(f"{len(items)} éléments non trouvés -> {path}")
 
 
 def main() -> None:
     _check_required_files()
+
     Path(OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
 
     auth.check_auth(BROWSER_JSON)
@@ -65,31 +70,147 @@ def main() -> None:
     yt = _build_yt_client()
 
     log.info(f"Chargement du CSV : {CSV_FILE}")
-    tracks = csv_loader.load(CSV_FILE)
-    log.info(f"{len(tracks)} titres à importer")
+    entries = csv_loader.load(CSV_FILE)
 
-    log.info("-" * 50)
+    groups = csv_loader.group_by_type(entries)
+
+    not_found: list[str] = []
+
     start = time.time()
 
-    results = search.resolve_tracks(yt, tracks)
+    # ------------------------------------------------------------------
+    # PLAYLISTS
+    # ------------------------------------------------------------------
 
-    not_found = _collect_not_found(tracks, results)
-    found_ids = list(dict.fromkeys(v for v in results.values() if v))
+    playlist_entries = groups.get(TYPE_PLAYLIST, [])
 
-    log.info(f"Recherche terminée : {len(found_ids)}/{len(tracks)} titres trouvés")
-    log.info("-" * 50)
+    if playlist_entries:
+        log.info("=" * 60)
+        log.info("IMPORT DES PLAYLISTS")
+        log.info("=" * 60)
 
-    log.info(f"Création de la playlist '{PLAYLIST_NAME}'...")
-    playlist_id = playlist.create(yt, PLAYLIST_NAME)
-    added = playlist.populate(yt, playlist_id, found_ids)
+        playlists = csv_loader.group_playlists_by_name(playlist_entries)
 
-    log.info("-" * 50)
-    log.info(f"Terminé en {time.time() - start:.1f}s — {added}/{len(found_ids)} titres ajoutés.")
+        for playlist_name, tracks in playlists.items():
+            log.info("-" * 60)
+            log.info(f"Playlist : {playlist_name}")
+            log.info("-" * 60)
 
-    if not_found:
-        _write_not_found(not_found)
+            results = search.resolve_tracks(yt, tracks)
 
-    log.info(f"Playlist : https://music.youtube.com/playlist?list={playlist_id}")
+            video_ids = list(
+                dict.fromkeys(
+                    video_id
+                    for video_id in results.values()
+                    if video_id
+                )
+            )
+
+            for i, track in enumerate(tracks):
+                if results.get(i) is None:
+                    not_found.append(
+                        f"[PLAYLIST] {track['title']} - {track['artist']}"
+                    )
+
+            playlist_id = playlist.get_or_create(
+                yt,
+                playlist_name,
+            )
+
+            added = playlist.populate(
+                yt,
+                playlist_id,
+                video_ids,
+            )
+
+            log.info(
+                f"Playlist '{playlist_name}' : "
+                f"{added}/{len(video_ids)} titres ajoutés"
+            )
+
+    # ------------------------------------------------------------------
+    # FAVORITES
+    # ------------------------------------------------------------------
+
+    favorite_entries = groups.get(TYPE_FAVORITE, [])
+
+    if favorite_entries:
+        log.info("=" * 60)
+        log.info("IMPORT DES FAVORIS")
+        log.info("=" * 60)
+
+        results = search.resolve_tracks(
+            yt,
+            favorite_entries,
+        )
+
+        video_ids = [
+            video_id
+            for video_id in results.values()
+            if video_id
+        ]
+
+        for i, track in enumerate(favorite_entries):
+            if results.get(i) is None:
+                not_found.append(
+                    f"[FAVORITE] {track['title']} - {track['artist']}"
+                )
+
+        success, failed = favorites.like_tracks(
+            yt,
+            video_ids,
+        )
+
+        log.info(
+            f"Favoris : {success} succès / {failed} échecs"
+        )
+
+    # ------------------------------------------------------------------
+    # ARTISTES
+    # ------------------------------------------------------------------
+
+    artist_entries = groups.get(TYPE_ARTIST, [])
+
+    if artist_entries:
+        log.info("=" * 60)
+        log.info("ABONNEMENTS ARTISTES")
+        log.info("=" * 60)
+
+        results = search.resolve_artists(
+            yt,
+            artist_entries,
+        )
+
+        channel_ids = [
+            channel_id
+            for channel_id in results.values()
+            if channel_id
+        ]
+
+        for i, artist in enumerate(artist_entries):
+            if results.get(i) is None:
+                not_found.append(
+                    f"[ARTIST] {artist['artist']}"
+                )
+
+        success, failed = favorites.subscribe_artists(
+            yt,
+            channel_ids,
+        )
+
+        log.info(
+            f"Artistes : {success} abonnements / {failed} échecs"
+        )
+
+    # ------------------------------------------------------------------
+
+    _write_not_found(not_found)
+
+    elapsed = time.time() - start
+
+    log.info("=" * 60)
+    log.info(f"Import terminé en {elapsed:.1f}s")
+    log.info("=" * 60)
 
 
 if __name__ == "__main__":

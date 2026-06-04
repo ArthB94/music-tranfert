@@ -40,7 +40,7 @@ def _is_success(response) -> bool:
 def _add_batch_with_retry(
     yt: YTMusic, playlist_id: str, batch: list[str], batch_num: int, total_batches: int
 ) -> int:
-    batch = list(dict.fromkeys(batch))  # déduplique en préservant l'ordre
+    batch = list(dict.fromkeys(batch))
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
@@ -77,11 +77,31 @@ def _retry_individually(yt: YTMusic, playlist_id: str, video_ids: list[str]) -> 
     return recovered
 
 
-def create(yt: YTMusic, name: str) -> str:
-    """Crée la playlist et retourne son id."""
+def _find_existing(yt: YTMusic, name: str) -> str | None:
+    """Retourne l'id de la première playlist portant ce nom, ou None."""
+    try:
+        playlists = yt.get_library_playlists(limit=100)
+        for p in playlists:
+            if p.get("title", "").strip() == name:
+                return p["playlistId"]
+    except Exception as e:
+        log.warning(f"Impossible de récupérer les playlists existantes : {e}")
+    return None
+
+
+def get_or_create(yt: YTMusic, name: str) -> str:
+    """
+    Retourne l'id d'une playlist existante portant ce nom,
+    ou en crée une nouvelle si elle n'existe pas.
+    """
+    existing_id = _find_existing(yt, name)
+    if existing_id:
+        log.info(f"Playlist existante réutilisée : '{name}' (id: {existing_id})")
+        return existing_id
+
     try:
         playlist_id = yt.create_playlist(name, "Importée depuis CSV via Docker")
-        log.info(f"Playlist créée (id: {playlist_id})")
+        log.info(f"Playlist créée : '{name}' (id: {playlist_id})")
         return playlist_id
     except Exception as e:
         err = str(e)
@@ -91,7 +111,7 @@ def create(yt: YTMusic, name: str) -> str:
             log.error("   Relance setup_windows.bat puis relance l'import.")
             log.error("=" * 55)
         else:
-            log.error(f"Erreur lors de la création de la playlist : {e}")
+            log.error(f"Erreur lors de la création de la playlist '{name}' : {e}")
         sys.exit(1)
 
 
@@ -101,7 +121,7 @@ def populate(yt: YTMusic, playlist_id: str, video_ids: list[str]) -> int:
     Retourne le nombre total de titres ajoutés.
     """
     batches = list(_chunks(video_ids, BATCH_SIZE))
-    log.info(f"Phase 2/2 - Ajout en playlist ({len(batches)} batches de {BATCH_SIZE})...")
+    log.info(f"  Ajout de {len(video_ids)} titres ({len(batches)} batches)...")
 
     added = 0
     failed_ids: list[str] = []

@@ -12,7 +12,6 @@ import csv_loader
 import favorites
 import playlist
 import search
-
 from config import (
     BROWSER_JSON,
     CSV_FILE,
@@ -27,7 +26,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[logging.StreamHandler(sys.stdout)],
 )
-
 log = logging.getLogger(__name__)
 
 
@@ -50,18 +48,14 @@ def _build_yt_client() -> YTMusic:
 def _write_not_found(items: list[str]) -> None:
     if not items:
         return
-
     path = Path(OUTPUT_DIR) / "non_trouves.txt"
-
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(items))
-
     log.info(f"{len(items)} éléments non trouvés -> {path}")
 
 
 def main() -> None:
     _check_required_files()
-
     Path(OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
 
     auth.check_auth(BROWSER_JSON)
@@ -71,16 +65,15 @@ def main() -> None:
 
     log.info(f"Chargement du CSV : {CSV_FILE}")
     entries = csv_loader.load(CSV_FILE)
-
     groups = csv_loader.group_by_type(entries)
 
-    not_found: list[str] = []
+    # Chargement unique de la bibliothèque de playlists
+    registry = playlist.PlaylistRegistry(yt)
 
+    not_found: list[str] = []
     start = time.time()
 
-    # ------------------------------------------------------------------
-    # PLAYLISTS
-    # ------------------------------------------------------------------
+    # ── PLAYLISTS ─────────────────────────────────────────────────────────────
 
     playlist_entries = groups.get(TYPE_PLAYLIST, [])
 
@@ -89,48 +82,26 @@ def main() -> None:
         log.info("IMPORT DES PLAYLISTS")
         log.info("=" * 60)
 
-        playlists = csv_loader.group_playlists_by_name(playlist_entries)
-
-        for playlist_name, tracks in playlists.items():
+        for playlist_name, tracks in csv_loader.group_playlists_by_name(playlist_entries).items():
             log.info("-" * 60)
             log.info(f"Playlist : {playlist_name}")
             log.info("-" * 60)
 
             results = search.resolve_tracks(yt, tracks)
 
-            video_ids = list(
-                dict.fromkeys(
-                    video_id
-                    for video_id in results.values()
-                    if video_id
-                )
-            )
+            video_ids = list(dict.fromkeys(vid for vid in results.values() if vid))
 
             for i, track in enumerate(tracks):
                 if results.get(i) is None:
-                    not_found.append(
-                        f"[PLAYLIST] {track['title']} - {track['artist']}"
-                    )
+                    not_found.append(f"[PLAYLIST] {track['title']} - {track['artist']}")
 
-            playlist_id = playlist.get_or_create(
-                yt,
-                playlist_name,
-            )
+            # get_or_create utilise le registre local — aucun appel réseau supplémentaire
+            playlist_id = registry.get_or_create(playlist_name)
+            added = playlist.populate(yt, registry, playlist_id, video_ids)
 
-            added = playlist.populate(
-                yt,
-                playlist_id,
-                video_ids,
-            )
+            log.info(f"Playlist '{playlist_name}' : {added}/{len(video_ids)} titres ajoutés")
 
-            log.info(
-                f"Playlist '{playlist_name}' : "
-                f"{added}/{len(video_ids)} titres ajoutés"
-            )
-
-    # ------------------------------------------------------------------
-    # FAVORITES
-    # ------------------------------------------------------------------
+    # ── FAVORIS ───────────────────────────────────────────────────────────────
 
     favorite_entries = groups.get(TYPE_FAVORITE, [])
 
@@ -139,35 +110,17 @@ def main() -> None:
         log.info("IMPORT DES FAVORIS")
         log.info("=" * 60)
 
-        results = search.resolve_tracks(
-            yt,
-            favorite_entries,
-        )
-
-        video_ids = [
-            video_id
-            for video_id in results.values()
-            if video_id
-        ]
+        results = search.resolve_tracks(yt, favorite_entries)
+        video_ids = [vid for vid in results.values() if vid]
 
         for i, track in enumerate(favorite_entries):
             if results.get(i) is None:
-                not_found.append(
-                    f"[FAVORITE] {track['title']} - {track['artist']}"
-                )
+                not_found.append(f"[FAVORITE] {track['title']} - {track['artist']}")
 
-        success, failed = favorites.like_tracks(
-            yt,
-            video_ids,
-        )
+        success, failed = favorites.like_tracks(yt, video_ids)
+        log.info(f"Favoris : {success} succès / {failed} échecs")
 
-        log.info(
-            f"Favoris : {success} succès / {failed} échecs"
-        )
-
-    # ------------------------------------------------------------------
-    # ARTISTES
-    # ------------------------------------------------------------------
+    # ── ARTISTES ──────────────────────────────────────────────────────────────
 
     artist_entries = groups.get(TYPE_ARTIST, [])
 
@@ -176,40 +129,22 @@ def main() -> None:
         log.info("ABONNEMENTS ARTISTES")
         log.info("=" * 60)
 
-        results = search.resolve_artists(
-            yt,
-            artist_entries,
-        )
-
-        channel_ids = [
-            channel_id
-            for channel_id in results.values()
-            if channel_id
-        ]
+        results = search.resolve_artists(yt, artist_entries)
+        channel_ids = [cid for cid in results.values() if cid]
 
         for i, artist in enumerate(artist_entries):
             if results.get(i) is None:
-                not_found.append(
-                    f"[ARTIST] {artist['artist']}"
-                )
+                not_found.append(f"[ARTIST] {artist['artist']}")
 
-        success, failed = favorites.subscribe_artists(
-            yt,
-            channel_ids,
-        )
+        success, failed = favorites.subscribe_artists(yt, channel_ids)
+        log.info(f"Artistes : {success} abonnements / {failed} échecs")
 
-        log.info(
-            f"Artistes : {success} abonnements / {failed} échecs"
-        )
-
-    # ------------------------------------------------------------------
+    # ─────────────────────────────────────────────────────────────────────────
 
     _write_not_found(not_found)
 
-    elapsed = time.time() - start
-
     log.info("=" * 60)
-    log.info(f"Import terminé en {elapsed:.1f}s")
+    log.info(f"Import terminé en {time.time() - start:.1f}s")
     log.info("=" * 60)
 
 

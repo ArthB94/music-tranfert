@@ -97,6 +97,11 @@ def main() -> None:
 
             # get_or_create utilise le registre local — aucun appel réseau supplémentaire
             playlist_id = registry.get_or_create(playlist_name)
+            if playlist_id is None:
+                log.warning(f"Playlist '{playlist_name}' ignorée (rate limit YouTube Music).")
+                not_found.append(f"[SKIPPED] {playlist_name}")
+                continue
+
             added = playlist.populate(yt, registry, playlist_id, video_ids)
 
             log.info(f"Playlist '{playlist_name}' : {added}/{len(video_ids)} titres ajoutés")

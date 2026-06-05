@@ -179,10 +179,16 @@ class PlaylistRegistry:
 
         log.info(f"  {len(self._registry)} playlist(s) trouvée(s) dans la bibliothèque.")
 
-    def get_or_create(self, name: str) -> str:
+    def get_or_create(self, name: str) -> str | None:
         """
         Retourne l'id d'une playlist existante portant ce nom,
         ou en crée une nouvelle et l'enregistre localement.
+
+        Retourne None si YouTube Music refuse la création pour cause de
+        rate limit (trop de playlists créées en peu de temps) — la playlist
+        est alors skippée sans arrêter le script.
+
+        Arrête le script si le token est expiré.
         """
         if name in self._registry:
             pid = self._registry[name]
@@ -202,8 +208,13 @@ class PlaylistRegistry:
                 log.error("❌ TOKEN EXPIRÉ — Impossible de créer la playlist.")
                 log.error("   Relance setup_windows.bat puis relance l'import.")
                 log.error("=" * 55)
-            else:
-                log.error(f"Erreur lors de la création de la playlist '{name}' : {e}")
+                sys.exit(1)
+            if "too many playlists" in err.lower() or "400" in err:
+                log.warning(f"⚠️  Playlist '{name}' ignorée : {e}")
+                log.warning("   YouTube Music limite la création de playlists.")
+                log.warning("   → Relance l'import dans quelques minutes pour créer les playlists restantes.")
+                return None
+            log.error(f"Erreur lors de la création de la playlist '{name}' : {e}")
             sys.exit(1)
 
     def is_new(self, playlist_id: str) -> bool:

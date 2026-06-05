@@ -23,8 +23,14 @@ def load(path: str) -> dict:
     try:
         with open(p, encoding="utf-8") as f:
             data = json.load(f)
-        log.info(f"Cache chargé : {len(data)} entrées trouvées dans {p}")
-        return data
+
+        # Filtre les entrées null pour forcer une nouvelle recherche
+        valid = {k: v for k, v in data.items() if v is not None}
+        if len(valid) < len(data):
+            log.info(f"Cache : {len(data) - len(valid)} entrée(s) null ignorée(s) (seront re-recherchées).")
+
+        log.info(f"Cache chargé : {len(valid)} entrées valides dans {p}")
+        return valid
     except Exception as e:
         log.warning(f"Cache illisible, on repart de zéro : {e}")
         return {}

@@ -43,7 +43,7 @@ def resolve_tracks(yt: YTMusic, tracks: list[dict]) -> dict[int, str | None]:
 
     for i, track in enumerate(tracks):
         key = cache_module.make_key("track", track["title"], track["artist"])
-        if key in cache:
+        if key in cache and cache[key] is not None:
             results[i] = cache[key]
         else:
             to_search.append((i, track))
@@ -100,7 +100,7 @@ def resolve_artists(yt: YTMusic, artists: list[dict]) -> dict[int, str | None]:
 
     for i, entry in enumerate(artists):
         key = cache_module.make_key("artist", entry["artist"])
-        if key in cache:
+        if key in cache and cache[key] is not None:
             results[i] = cache[key]
         else:
             to_search.append((i, entry))

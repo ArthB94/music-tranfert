@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from ytmusicapi import YTMusic
 
 import cache as cache_module
-from config import CACHE_FILE, DELAY, WORKERS
+from config import CACHE_FILE, DELAY, WORKERS  # CACHE_FILE gardé pour cache_module.save
 
 log = logging.getLogger(__name__)
 
@@ -29,15 +29,13 @@ def _search_track(yt: YTMusic, index: int, total: int, title: str, artist: str) 
     return index, None, label
 
 
-def resolve_tracks(yt: YTMusic, tracks: list[dict]) -> dict[int, str | None]:
+def resolve_tracks(yt: YTMusic, tracks: list[dict], cache: dict) -> dict[int, str | None]:
     """
     Résout chaque piste en un videoId YTMusic.
-    Utilise le cache pour éviter les recherches déjà effectuées.
+    Le cache est partagé et muté en place — chargé une seule fois dans main.py.
     Retourne un dict {index: videoId | None}.
     """
     total = len(tracks)
-    cache = cache_module.load(CACHE_FILE)
-
     results: dict[int, str | None] = {}
     to_search: list[tuple[int, dict]] = []
 
@@ -87,14 +85,13 @@ def _search_artist(yt: YTMusic, index: int, total: int, artist: str) -> tuple[in
     return index, None
 
 
-def resolve_artists(yt: YTMusic, artists: list[dict]) -> dict[int, str | None]:
+def resolve_artists(yt: YTMusic, artists: list[dict], cache: dict) -> dict[int, str | None]:
     """
     Résout chaque entrée artiste en un browseId YTMusic.
+    Le cache est partagé et muté en place — chargé une seule fois dans main.py.
     Retourne un dict {index: browseId | None}.
     """
     total = len(artists)
-    cache = cache_module.load(CACHE_FILE)
-
     results: dict[int, str | None] = {}
     to_search: list[tuple[int, dict]] = []
 

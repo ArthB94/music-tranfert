@@ -9,12 +9,14 @@ import requests
 from ytmusicapi import YTMusic
 
 import auth
+import cache as cache_module
 import csv_loader
 import favorites
 import playlist
 import search
 from config import (
     BROWSER_JSON,
+    CACHE_FILE,
     CSV_FILE,
     OUTPUT_DIR,
     TYPE_ALBUM,
@@ -91,6 +93,9 @@ def main() -> None:
     # Chargement unique de la bibliothèque de playlists
     registry = playlist.PlaylistRegistry(yt)
 
+    # Cache chargé une seule fois et partagé entre toutes les recherches
+    shared_cache = cache_module.load(CACHE_FILE)
+
     not_found: list[str] = []
     start = time.time()
 
@@ -106,7 +111,7 @@ def main() -> None:
         log.info("IMPORT DES FAVORIS (arrière-plan)")
         log.info("=" * 60)
 
-        fav_results = search.resolve_tracks(yt, favorite_entries)
+        fav_results = search.resolve_tracks(yt, favorite_entries, shared_cache)
         fav_video_ids = [vid for vid in fav_results.values() if vid]
 
         for i, track in enumerate(favorite_entries):
@@ -129,7 +134,7 @@ def main() -> None:
             log.info(f"Playlist : {playlist_name}")
             log.info("-" * 60)
 
-            results = search.resolve_tracks(yt, tracks)
+            results = search.resolve_tracks(yt, tracks, shared_cache)
             video_ids = list(dict.fromkeys(vid for vid in results.values() if vid))
 
             for i, track in enumerate(tracks):
@@ -162,7 +167,7 @@ def main() -> None:
         log.info("ABONNEMENTS ARTISTES")
         log.info("=" * 60)
 
-        results = search.resolve_artists(yt, artist_entries)
+        results = search.resolve_artists(yt, artist_entries, shared_cache)
         channel_ids = [cid for cid in results.values() if cid]
 
         for i, artist in enumerate(artist_entries):

@@ -33,9 +33,17 @@ def _parse_row(row: dict) -> dict:
     if entry_type not in VALID_TYPES:
         log.warning(f"Type inconnu '{entry_type}' ignoré pour : {row[COL_TITLE].strip()}")
         return None
+    title  = row[COL_TITLE].strip()
+    artist = row[COL_ARTIST].strip()
+
+    # Pour Type=Artist, le nom est dans Track name si Artist name est vide
+    if entry_type == TYPE_ARTIST and not artist and title:
+        artist = title
+        title  = ""
+
     return {
-        "title":         row[COL_TITLE].strip(),
-        "artist":        row[COL_ARTIST].strip(),
+        "title":         title,
+        "artist":        artist,
         "album":         row.get(COL_ALBUM, "").strip(),
         "playlist_name": row[COL_PLAYLIST_NAME].strip(),
         "type":          entry_type,

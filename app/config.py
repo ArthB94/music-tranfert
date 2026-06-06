@@ -17,6 +17,7 @@ COL_TYPE          = os.getenv("COLUMN_TYPE",          "Type")
 TYPE_PLAYLIST = "Playlist"
 TYPE_FAVORITE = "Favorite"
 TYPE_ARTIST   = "Artist"
+TYPE_ALBUM    = "Album"
 
 # Performances & retry
 WORKERS     = int(os.getenv("WORKERS",        "5"))

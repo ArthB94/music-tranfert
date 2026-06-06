@@ -17,6 +17,7 @@ from config import (
     BROWSER_JSON,
     CSV_FILE,
     OUTPUT_DIR,
+    TYPE_ALBUM,
     TYPE_ARTIST,
     TYPE_FAVORITE,
     TYPE_PLAYLIST,
@@ -53,6 +54,16 @@ def _write_not_found(items: list[str]) -> None:
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(items))
     log.info(f"{len(items)} éléments non trouvés -> {path}")
+
+
+def _write_unsupported_albums(entries: list[dict]) -> None:
+    if not entries:
+        return
+    path = Path(OUTPUT_DIR) / "albums_non_supportes.txt"
+    lines = [f"{e['title']} - {e['artist']}" for e in entries]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    log.warning(f"  {len(entries)} album(s) ignoré(s) -> {path}")
 
 
 def _write_like_failures(video_ids: list[str]) -> None:
@@ -160,6 +171,16 @@ def main() -> None:
 
         success, failed = favorites.subscribe_artists(yt, channel_ids)
         log.info(f"Artistes : {success} abonnements / {failed} échecs")
+
+    # ── ALBUMS ───────────────────────────────────────────────────────────────
+
+    album_entries = groups.get(TYPE_ALBUM, [])
+    if album_entries:
+        log.info("=" * 60)
+        log.warning(f"  {len(album_entries)} album(s) détecté(s) — type non supporté par l'API YTMusic.")
+        log.warning("  Les albums seront enregistrés dans albums_non_supportes.txt.")
+        log.info("=" * 60)
+        _write_unsupported_albums(album_entries)
 
     # ─────────────────────────────────────────────────────────────────────────
 

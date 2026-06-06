@@ -9,6 +9,7 @@ from config import (
     COL_PLAYLIST_NAME,
     COL_TITLE,
     COL_TYPE,
+    TYPE_ALBUM,
     TYPE_ARTIST,
     TYPE_FAVORITE,
     TYPE_PLAYLIST,
@@ -17,7 +18,8 @@ from config import (
 log = logging.getLogger(__name__)
 
 REQUIRED_COLUMNS = {COL_TITLE, COL_ARTIST, COL_PLAYLIST_NAME, COL_TYPE}
-VALID_TYPES = {TYPE_PLAYLIST, TYPE_FAVORITE, TYPE_ARTIST}
+TYPE_ALBUM  = "Album"
+VALID_TYPES = {TYPE_PLAYLIST, TYPE_FAVORITE, TYPE_ARTIST, TYPE_ALBUM}
 
 
 def _validate_columns(row: dict) -> None:

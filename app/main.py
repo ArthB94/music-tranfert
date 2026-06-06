@@ -1,6 +1,7 @@
 import functools
 import logging
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -54,6 +55,15 @@ def _write_not_found(items: list[str]) -> None:
     log.info(f"{len(items)} éléments non trouvés -> {path}")
 
 
+def _write_like_failures(video_ids: list[str]) -> None:
+    if not video_ids:
+        return
+    path = Path(OUTPUT_DIR) / "likes_echoues.txt"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(video_ids))
+    log.info(f"{len(video_ids)} like(s) échoué(s) -> {path}")
+
+
 def main() -> None:
     _check_required_files()
     Path(OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
@@ -73,6 +83,27 @@ def main() -> None:
     not_found: list[str] = []
     start = time.time()
 
+    # ── LIKES en arrière-plan ─────────────────────────────────────────────────
+    # Lancé en premier pour s'exécuter en parallèle de l'import des playlists
+
+    favorite_entries = groups.get(TYPE_FAVORITE, [])
+    like_thread: threading.Thread | None = None
+    like_failed_ids: list[str] = []
+
+    if favorite_entries:
+        log.info("=" * 60)
+        log.info("IMPORT DES FAVORIS (arrière-plan)")
+        log.info("=" * 60)
+
+        fav_results = search.resolve_tracks(yt, favorite_entries)
+        fav_video_ids = [vid for vid in fav_results.values() if vid]
+
+        for i, track in enumerate(favorite_entries):
+            if fav_results.get(i) is None:
+                not_found.append(f"[FAVORITE] {track['title']} - {track['artist']}")
+
+        like_thread, like_failed_ids = favorites.like_tracks_background(yt, fav_video_ids)
+
     # ── PLAYLISTS ─────────────────────────────────────────────────────────────
 
     playlist_entries = groups.get(TYPE_PLAYLIST, [])
@@ -88,14 +119,12 @@ def main() -> None:
             log.info("-" * 60)
 
             results = search.resolve_tracks(yt, tracks)
-
             video_ids = list(dict.fromkeys(vid for vid in results.values() if vid))
 
             for i, track in enumerate(tracks):
                 if results.get(i) is None:
                     not_found.append(f"[PLAYLIST] {track['title']} - {track['artist']}")
 
-            # get_or_create utilise le registre local — aucun appel réseau supplémentaire
             playlist_id = registry.get_or_create(playlist_name)
             if playlist_id is None:
                 log.warning(f"Playlist '{playlist_name}' ignorée (rate limit YouTube Music).")
@@ -103,27 +132,15 @@ def main() -> None:
                 continue
 
             added = playlist.populate(yt, registry, playlist_id, video_ids)
-
             log.info(f"Playlist '{playlist_name}' : {added}/{len(video_ids)} titres ajoutés")
 
-    # ── FAVORIS ───────────────────────────────────────────────────────────────
+    # ── ATTENTE LIKES ─────────────────────────────────────────────────────────
 
-    favorite_entries = groups.get(TYPE_FAVORITE, [])
-
-    if favorite_entries:
-        log.info("=" * 60)
-        log.info("IMPORT DES FAVORIS")
-        log.info("=" * 60)
-
-        results = search.resolve_tracks(yt, favorite_entries)
-        video_ids = [vid for vid in results.values() if vid]
-
-        for i, track in enumerate(favorite_entries):
-            if results.get(i) is None:
-                not_found.append(f"[FAVORITE] {track['title']} - {track['artist']}")
-
-        success, failed = favorites.like_tracks(yt, video_ids)
-        log.info(f"Favoris : {success} succès / {failed} échecs")
+    if like_thread is not None:
+        log.info("Attente de la fin des likes en arrière-plan...")
+        like_thread.join()
+        log.info("Likes terminés.")
+        _write_like_failures(like_failed_ids)
 
     # ── ARTISTES ──────────────────────────────────────────────────────────────
 

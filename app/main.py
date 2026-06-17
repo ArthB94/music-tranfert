@@ -112,7 +112,7 @@ def main() -> None:
         log.info("=" * 60)
 
         fav_results = search.resolve_tracks(yt, favorite_entries, shared_cache)
-        fav_video_ids = [vid for vid in fav_results.values() if vid]
+        fav_video_ids = [fav_results[i] for i in sorted(fav_results) if fav_results[i]]
 
         for i, track in enumerate(favorite_entries):
             if fav_results.get(i) is None:
@@ -135,7 +135,7 @@ def main() -> None:
             log.info("-" * 60)
 
             results = search.resolve_tracks(yt, tracks, shared_cache)
-            video_ids = list(dict.fromkeys(vid for vid in results.values() if vid))
+            video_ids = list(dict.fromkeys(results[i] for i in sorted(results) if results[i]))
 
             for i, track in enumerate(tracks):
                 if results.get(i) is None:

@@ -1,7 +1,7 @@
 services:
-  spotify-to-ytmusic:
+  csv-to-ytmusic:
     build: .
-    container_name: spotify-to-ytmusic
+    container_name: csv-to-ytmusic
     volumes:
       # Ton fichier CSV et browser.json vont ici
       - ./data/input:/data/input

@@ -1,0 +1,150 @@
+﻿# CSV → YouTube Music Importer
+
+Importe une bibliothèque musicale (export CSV depuis Spotify, Shazam, ou autre) vers YouTube Music sans limite de taille de playlist : playlists, titres likés, et artistes suivis. La configuration par défaut est adaptée à un export [TuneMyMusic](https://www.tunemymusic.com/fr/home).
+
+## Fonctionnalités
+
+- **Playlists** — recrée tes playlists avec les bons titres, en évitant les doublons si la playlist existe déjà
+- **Favoris** — like automatiquement les titres marqués comme favoris (équivalent du bouton ❤️)
+- **Artistes** — s'abonne aux artistes listés
+- **Albums** — non supportés par l'API YouTube Music ; listés dans un fichier dédié pour traitement manuel
+- **Cache de recherche** — les titres déjà trouvés ne sont jamais re-recherchés, même entre deux exécutions
+- **Reprise sur erreur** — token expiré, rate limit, ou erreurs réseau n'obligent pas à tout relancer depuis zéro
+
+## Prérequis
+
+- Docker et Docker Compose
+- Python 3.11+ (uniquement pour générer le fichier d'authentification via `setup.bat`)
+- Un compte YouTube Music
+
+## Installation
+
+### 1. Cloner le projet et préparer les dossiers
+
+```bash
+git clone <url-du-repo>
+cd <dossier-du-projet>
+mkdir -p data/input data/output
+```
+
+### 2. Générer le fichier d'authentification
+
+YouTube Music n'a pas d'API publique officielle ; l'authentification se fait en capturant les headers de ta session navigateur.
+
+Sur Windows, lance simplement :
+
+```bash
+setup.bat
+```
+
+Une fenêtre Chrome s'ouvre automatiquement. Connecte-toi à ton compte Google, puis attends que le script affiche `✅ browser.json généré`. Le fichier est créé dans `data/input/browser.json`.
+
+> Le token capturé expire après environ 1 heure. Si l'import est long ou que tu dois le relancer plus tard, régénère le fichier avec `setup.bat` avant de relancer.
+
+### 3. Préparer le fichier CSV
+
+Place ton fichier CSV dans `data/input/`. Le format attendu (séparateur `;` ou `,`, détecté automatiquement) :
+
+| Track name | Artist name | Album | Playlist name | Type |
+|---|---|---|---|---|
+| Bohemian Rhapsody | Queen | A Night at the Opera | Classics | Playlist |
+| Blinding Lights | The Weeknd | | Favorite Songs | Favorite |
+| Vampire Weekend | | | Favorite Artists | Artist |
+| Boyfriend | Dove Cameron | Boyfriend | Favorite Albums | Album |
+
+Colonne `Type` — valeurs acceptées :
+
+- **`Playlist`** — le titre est ajouté à la playlist nommée dans `Playlist name`
+- **`Favorite`** — le titre est liké (ajouté aux titres likés)
+- **`Artist`** — l'artiste est suivi (le nom est lu dans `Track name` si `Artist name` est vide)
+- **`Album`** — non supporté actuellement ; listé dans `albums_non_supportes.txt` pour traitement manuel
+
+Renomme ton fichier `library.csv`, ou ajuste la variable `CSV_FILE` dans `docker-compose.yml`.
+
+### 4. Lancer l'import
+
+```bash
+docker compose run --rm csv-to-ytmusic
+```
+
+Les logs s'affichent en temps réel dans le terminal.
+
+## Résultats
+
+À la fin de l'exécution, retrouve dans `data/output/` :
+
+| Fichier | Contenu |
+|---|---|
+| `non_trouves.txt` | Titres, favoris ou artistes introuvables sur YouTube Music |
+| `likes_echoues.txt` | Titres dont le like a échoué (seront retentés au prochain run) |
+| `albums_non_supportes.txt` | Albums du CSV, non traités par l'import automatique |
+| `search_cache.json` | Cache des recherches déjà effectuées — ne pas supprimer entre deux runs |
+
+## Configuration
+
+Toutes les options se règlent via les variables d'environnement dans `docker-compose.yml`.
+
+### Fichiers et colonnes
+
+| Variable | Défaut | Description |
+|---|---|---|
+| `CSV_FILE` | `/data/input/library.csv` | Chemin du CSV à l'intérieur du container |
+| `BROWSER_JSON` | `/data/input/browser.json` | Chemin du token d'authentification |
+| `OUTPUT_DIR` | `/data/output` | Dossier de sortie pour les fichiers générés |
+| `CACHE_FILE` | `/data/output/search_cache.json` | Chemin du cache de recherche |
+| `COLUMN_TITLE` | `Track name` | Nom de la colonne titre |
+| `COLUMN_ARTIST` | `Artist name` | Nom de la colonne artiste |
+| `COLUMN_ALBUM` | `Album` | Nom de la colonne album |
+| `COLUMN_PLAYLIST_NAME` | `Playlist name` | Nom de la colonne playlist |
+| `COLUMN_TYPE` | `Type` | Nom de la colonne type |
+
+### Performance
+
+| Variable | Défaut | Description |
+|---|---|---|
+| `WORKERS` | `5` | Threads parallèles pour la recherche de titres/artistes |
+| `ARTIST_WORKERS` | `3` | Threads parallèles pour les abonnements artistes |
+| `DELAY_SECONDS` | `0.2` | Pause entre deux requêtes de recherche |
+| `BATCH_SIZE` | `50` | Nombre de titres ajoutés par requête à une playlist |
+| `BATCH_DELAY` | `2.0` | Pause entre deux batchs d'ajout |
+| `MAX_RETRIES` | `3` | Tentatives avant d'abandonner un batch |
+
+> Les likes sont traités en séquentiel (1 par seconde) en arrière-plan, en parallèle de l'import des playlists, pour rester fiables face au rate limiting de YouTube Music.
+
+## Comportements à connaître
+
+**Reprise après token expiré** — si le token expire en cours d'import, le script s'arrête avec un message clair. Les titres déjà recherchés restent en cache : régénère le `browser.json` et relance, la recherche ne sera pas refaite.
+
+**Rate limit YouTube Music** — la création de playlists peut être temporairement bloquée ("too many playlists"). Les playlists concernées sont ignorées pour ce run (visibles dans `non_trouves.txt` avec le préfixe `[SKIPPED]`) ; relance l'import quelques minutes plus tard pour les créer.
+
+**Ordre des titres** — l'ordre du CSV est préservé dans les playlists comme dans les favoris, malgré la recherche parallélisée.
+
+**Doublons** — les titres déjà présents dans une playlist ou déjà likés ne sont jamais retraités inutilement.
+
+## Architecture du projet
+
+```
+.
+├── app/
+│   ├── main.py           # Point d'entrée, orchestration
+│   ├── config.py         # Variables d'environnement centralisées
+│   ├── auth.py           # Vérification du token au démarrage
+│   ├── cache.py          # Cache des recherches (titres/artistes)
+│   ├── csv_loader.py     # Lecture et validation du CSV
+│   ├── search.py         # Recherche de titres et artistes sur YTMusic
+│   ├── playlist.py       # Création et remplissage des playlists
+│   └── favorites.py      # Likes et abonnements artistes
+├── setup_windows.py      # Génération du browser.json via Playwright
+├── setup.bat             # Wrapper Windows pour setup_windows.py
+├── Dockerfile
+└── docker-compose.yml
+```
+
+## Développement
+
+```bash
+pip install -r requirements-dev.txt
+black .
+isort .
+ruff check .
+```
